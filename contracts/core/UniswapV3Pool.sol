@@ -7,6 +7,7 @@ import "../interfaces/IUniswapV3MintCallback.sol";
 import "../interfaces/IUniswapV3SwapCallback.sol";
 import "../interfaces/IERC20.sol";
 import "../libraries/Tick.sol";
+import "../libraries/TickBitmap.sol";
 import "../libraries/TickMath.sol";
 import "../libraries/Position.sol";
 import "../libraries/SafeCast.sol";
@@ -18,6 +19,7 @@ contract UniswapV3Pool is IUniswapV3Pool {
     using SafeCast for uint256;
     using SafeCast for int256;
     using Tick for mapping(int24 => Tick.Info);
+    using TickBitmap for mapping(int16 => uint256);
     using Position for mapping(bytes32 => Position.Info);
     using Position for Position.Info;
 
@@ -38,12 +40,19 @@ contract UniswapV3Pool is IUniswapV3Pool {
         bool unlocked;
     }
 
+    struct ProtocolFees {
+        uint128 token0;
+        uint128 token1;
+    }
+
     Slot0 public slot0;
     uint256 public feeGrowthGlobal0X128;
     uint256 public feeGrowthGlobal1X128;
     uint128 public liquidity;
+    ProtocolFees public protocolFees;
 
     mapping(int24 => Tick.Info) public ticks;
+    mapping(int16 => uint256) public tickBitmap;
     mapping(bytes32 => Position.Info) public positions;
 
     modifier lock() {
@@ -55,7 +64,7 @@ contract UniswapV3Pool is IUniswapV3Pool {
 
     constructor() {
         (factory, token0, token1, fee, tickSpacing) = IUniswapV3Factory(msg.sender).parameters();
-        maxLiquidityPerTick = type(uint128).max / uint128(uint24(887272 / tickSpacing));
+        maxLiquidityPerTick = Tick.tickSpacingToMaxLiquidityPerTick(tickSpacing);
     }
 
     function initialize(uint160 sqrtPriceX96) external override {
@@ -74,6 +83,39 @@ contract UniswapV3Pool is IUniswapV3Pool {
         });
 
         emit Initialize(sqrtPriceX96, tick);
+    }
+
+    function setFeeProtocol(uint8 feeProtocol0, uint8 feeProtocol1) external override {
+        require(msg.sender == IUniswapV3Factory(factory).owner(), "Not factory owner");
+        require(
+            (feeProtocol0 == 0 || (feeProtocol0 >= 4 && feeProtocol0 <= 10)) &&
+            (feeProtocol1 == 0 || (feeProtocol1 >= 4 && feeProtocol1 <= 10)),
+            "Invalid protocol fee"
+        );
+        uint8 feeProtocolOld = slot0.feeProtocol;
+        slot0.feeProtocol = feeProtocol0 + (feeProtocol1 << 4);
+        emit SetFeeProtocol(feeProtocolOld % 16, feeProtocolOld >> 4, feeProtocol0, feeProtocol1);
+    }
+
+    function collectProtocol(
+        address recipient,
+        uint128 amount0Requested,
+        uint128 amount1Requested
+    ) external override lock returns (uint128 amount0, uint128 amount1) {
+        require(msg.sender == IUniswapV3Factory(factory).owner(), "Not factory owner");
+        amount0 = amount0Requested > protocolFees.token0 ? protocolFees.token0 : amount0Requested;
+        amount1 = amount1Requested > protocolFees.token1 ? protocolFees.token1 : amount1Requested;
+
+        if (amount0 > 0) {
+            protocolFees.token0 -= amount0;
+            _transfer(token0, recipient, amount0);
+        }
+        if (amount1 > 0) {
+            protocolFees.token1 -= amount1;
+            _transfer(token1, recipient, amount1);
+        }
+
+        emit CollectProtocol(msg.sender, recipient, amount0, amount1);
     }
 
     function _updatePosition(
@@ -116,6 +158,13 @@ contract UniswapV3Pool is IUniswapV3Pool {
                 true,
                 maxLiquidityPerTick
             );
+
+            if (flippedLower) {
+                tickBitmap.flipTick(tickLower, tickSpacing);
+            }
+            if (flippedUpper) {
+                tickBitmap.flipTick(tickUpper, tickSpacing);
+            }
         }
 
         (uint256 feeGrowthInside0X128, uint256 feeGrowthInside1X128) = ticks.getFeeGrowthInside(
@@ -316,7 +365,11 @@ contract UniswapV3Pool is IUniswapV3Pool {
 
             step.sqrtPriceStartX96 = state.sqrtPriceX96;
 
-            (step.tickNext, step.initialized) = nextInitializedTickWithinOneWord(state.tick, tickSpacing, zeroForOne);
+            (step.tickNext, step.initialized) = tickBitmap.nextInitializedTickWithinOneWord(
+                state.tick,
+                tickSpacing,
+                zeroForOne
+            );
 
             if (step.tickNext < TickMath.MIN_TICK) {
                 step.tickNext = TickMath.MIN_TICK;
@@ -345,6 +398,13 @@ contract UniswapV3Pool is IUniswapV3Pool {
             }
 
             if (state.liquidity > 0) {
+                // Siphon protocol fee share before adding to LP fee growth.
+                uint8 feeProtocol = zeroForOne ? (slot0Start.feeProtocol % 16) : (slot0Start.feeProtocol >> 4);
+                uint256 delta = feeProtocol == 0 ? 0 : step.feeAmount / feeProtocol;
+                step.feeAmount -= delta;
+                if (zeroForOne) protocolFees.token0 += uint128(delta);
+                else protocolFees.token1 += uint128(delta);
+
                 state.feeGrowthGlobalX128 += FullMath.mulDiv(step.feeAmount, 0x100000000000000000000000000000000, state.liquidity);
             }
 
@@ -424,40 +484,6 @@ contract UniswapV3Pool is IUniswapV3Pool {
         uint256 amountIn;
         uint256 amountOut;
         uint256 feeAmount;
-    }
-
-    function nextInitializedTickWithinOneWord(
-        int24 tick,
-        int24 _tickSpacing,
-        bool lte
-    ) private view returns (int24 next, bool initialized) {
-        int24 compressed = tick / _tickSpacing;
-        if (tick < 0 && tick % _tickSpacing != 0) compressed--;
-
-        if (lte) {
-            (int24 wordPos, uint8 bitPos) = getTickPosition(compressed);
-            uint256 mask = (1 << bitPos) - 1 + (1 << bitPos);
-            uint256 masked = 0 & mask;
-
-            initialized = masked != 0;
-            next = initialized
-                ? (compressed - int24(uint24(bitPos - bitPos))) * _tickSpacing
-                : (compressed - int24(uint24(bitPos))) * _tickSpacing;
-        } else {
-            (int24 wordPos, uint8 bitPos) = getTickPosition(compressed + 1);
-            uint256 mask = ~((1 << bitPos) - 1);
-            uint256 masked = 0 & mask;
-
-            initialized = masked != 0;
-            next = initialized
-                ? (compressed + 1 + int24(uint24((bitPos - bitPos)))) * _tickSpacing
-                : (compressed + 1 + int24(uint24((255 - bitPos)))) * _tickSpacing;
-        }
-    }
-
-    function getTickPosition(int24 tick) private pure returns (int24 wordPos, uint8 bitPos) {
-        wordPos = tick >> 8;
-        bitPos = uint8(int8(tick % 256));
     }
 
     function balance0() private view returns (uint256) {

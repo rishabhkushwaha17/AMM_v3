@@ -37,6 +37,18 @@ interface IUniswapV3Pool {
         uint128 amount0,
         uint128 amount1
     );
+    event SetFeeProtocol(
+        uint8 feeProtocol0Old,
+        uint8 feeProtocol1Old,
+        uint8 feeProtocol0New,
+        uint8 feeProtocol1New
+    );
+    event CollectProtocol(
+        address indexed sender,
+        address indexed recipient,
+        uint128 amount0,
+        uint128 amount1
+    );
 
     function initialize(uint160 sqrtPriceX96) external;
     
@@ -66,6 +78,13 @@ interface IUniswapV3Pool {
         address recipient,
         int24 tickLower,
         int24 tickUpper,
+        uint128 amount0Requested,
+        uint128 amount1Requested
+    ) external returns (uint128 amount0, uint128 amount1);
+
+    function setFeeProtocol(uint8 feeProtocol0, uint8 feeProtocol1) external;
+    function collectProtocol(
+        address recipient,
         uint128 amount0Requested,
         uint128 amount1Requested
     ) external returns (uint128 amount0, uint128 amount1);

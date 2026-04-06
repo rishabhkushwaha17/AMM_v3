@@ -33,29 +33,24 @@ library Position {
     ) internal {
         Info memory _self = self;
 
-        uint128 tokensOwed0;
-        uint128 tokensOwed1;
-
         if (liquidityDelta == 0) {
             if (_self.liquidity <= 0) revert();
-            tokensOwed0 = 0;
-            tokensOwed1 = 0;
-        } else {
-            tokensOwed0 = uint128(
-                FullMath.mulDiv(
-                    feeGrowthInside0X128 - _self.feeGrowthInside0LastX128,
-                    _self.liquidity,
-                    FixedPoint128.Q128
-                )
-            );
-            tokensOwed1 = uint128(
-                FullMath.mulDiv(
-                    feeGrowthInside1X128 - _self.feeGrowthInside1LastX128,
-                    _self.liquidity,
-                    FixedPoint128.Q128
-                )
-            );
         }
+
+        uint128 tokensOwed0 = uint128(
+            FullMath.mulDiv(
+                feeGrowthInside0X128 - _self.feeGrowthInside0LastX128,
+                _self.liquidity,
+                FixedPoint128.Q128
+            )
+        );
+        uint128 tokensOwed1 = uint128(
+            FullMath.mulDiv(
+                feeGrowthInside1X128 - _self.feeGrowthInside1LastX128,
+                _self.liquidity,
+                FixedPoint128.Q128
+            )
+        );
 
         if (liquidityDelta < 0) {
             if (-liquidityDelta > int128(_self.liquidity)) revert();

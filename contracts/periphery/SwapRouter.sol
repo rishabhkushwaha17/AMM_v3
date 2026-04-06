@@ -35,14 +35,24 @@ contract SwapRouter is ISwapRouter, IUniswapV3SwapCallback, PeripheryPayments {
         IUniswapV3Pool pool = getPool(tokenIn, tokenOut, fee);
         require(msg.sender == address(pool), "Invalid caller");
 
-        // Get pool's token0 to determine which delta corresponds to tokenIn
-        address token0 = pool.token0();
-        
-        // If tokenIn is token0, pay amount0Delta; otherwise pay amount1Delta
-        bool isToken0 = tokenIn == token0;
-        uint256 amountToPay = uint256(isToken0 ? amount0Delta : amount1Delta);
-        
-        _pay(tokenIn, data.payer, msg.sender, amountToPay);
+        // Pay whichever token the pool is owed (the positive delta).
+        // For exact-input the path is forward ([tokenIn][fee][tokenOut]) so amount0Delta > 0
+        // corresponds to pool.token0(). For exact-output the path is reversed, so we still
+        // key off the sign of the delta — not off which token name is "tokenIn" in the path.
+        (address tokenToPay, uint256 amountToPay) = amount0Delta > 0
+            ? (pool.token0(), uint256(amount0Delta))
+            : (pool.token1(), uint256(amount1Delta));
+
+        // For multi-hop exact-output swaps the path contains more than one pool.
+        // Instead of paying the caller directly, trigger the upstream swap so that
+        // the intermediate pool receives its tokens from the next hop in the chain.
+        bool hasMultiplePools = data.path.length > 43;
+        if (hasMultiplePools) {
+            data.path = skipToken(data.path);
+            exactOutputInternal(amountToPay, msg.sender, 0, data);
+        } else {
+            _pay(tokenToPay, data.payer, msg.sender, amountToPay);
+        }
     }
 
     function exactInputSingle(ExactInputSingleParams calldata params)
@@ -113,14 +123,14 @@ contract SwapRouter is ISwapRouter, IUniswapV3SwapCallback, PeripheryPayments {
     function exactOutput(ExactOutputParams calldata params) external payable override returns (uint256 amountIn) {
         require(block.timestamp <= params.deadline, "Transaction too old");
 
-        exactOutputInternal(
+        amountIn = exactOutputInternal(
             params.amountOut,
             params.recipient,
             0,
             SwapCallbackData({path: params.path, payer: msg.sender})
         );
 
-        amountIn = params.amountInMaximum;
+        require(amountIn <= params.amountInMaximum, "Too much requested");
     }
 
     function exactInputInternal(

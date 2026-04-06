@@ -3,6 +3,15 @@ pragma solidity ^0.8.20;
 
 import "../interfaces/IERC721.sol";
 
+interface IERC721Receiver {
+    function onERC721Received(
+        address operator,
+        address from,
+        uint256 tokenId,
+        bytes calldata data
+    ) external returns (bytes4);
+}
+
 contract ERC721 is IERC721 {
     string private _name;
     string private _symbol;
@@ -75,6 +84,7 @@ contract ERC721 is IERC721 {
 
     function _safeTransfer(address from, address to, uint256 tokenId, bytes memory data) internal {
         _transfer(from, to, tokenId);
+        _checkOnERC721Received(from, to, tokenId, data);
     }
 
     function _ownerOf(uint256 tokenId) internal view returns (address) {
@@ -96,6 +106,7 @@ contract ERC721 is IERC721 {
 
     function _safeMint(address to, uint256 tokenId, bytes memory data) internal {
         _mint(to, tokenId);
+        _checkOnERC721Received(address(0), to, tokenId, data);
     }
 
     function _mint(address to, uint256 tokenId) internal {
@@ -135,5 +146,15 @@ contract ERC721 is IERC721 {
     function _approve(address to, uint256 tokenId) internal {
         _tokenApprovals[tokenId] = to;
         emit Approval(ownerOf(tokenId), to, tokenId);
+    }
+
+    function _checkOnERC721Received(address from, address to, uint256 tokenId, bytes memory data) private {
+        if (to.code.length > 0) {
+            try IERC721Receiver(to).onERC721Received(msg.sender, from, tokenId, data) returns (bytes4 retval) {
+                require(retval == IERC721Receiver.onERC721Received.selector, "ERC721: transfer to non ERC721Receiver");
+            } catch {
+                revert("ERC721: transfer to non ERC721Receiver");
+            }
+        }
     }
 }

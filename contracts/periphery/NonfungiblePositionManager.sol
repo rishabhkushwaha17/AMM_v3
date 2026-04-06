@@ -9,6 +9,8 @@ import "./ERC721.sol";
 import "./PeripheryPayments.sol";
 import "../libraries/TickMath.sol";
 import "../libraries/SafeCast.sol";
+import "../libraries/FullMath.sol";
+import "../libraries/FixedPoint128.sol";
 
 contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, PeripheryPayments, IUniswapV3MintCallback {
     using SafeCast for uint256;
@@ -117,18 +119,19 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
             })
         );
 
-        tokenId = _nextId++;
-        _mint(params.recipient, tokenId);
+        _mint(params.recipient, (tokenId = _nextId++));
 
-        bytes32 poolKey = keccak256(abi.encodePacked(params.token0, params.token1, params.fee));
-        uint80 poolId = _poolIdToPoolKey[poolKey];
+        bytes32 poolKeyHash = keccak256(abi.encodePacked(params.token0, params.token1, params.fee));
+        uint80 poolId = _poolIdToPoolKey[poolKeyHash];
         if (poolId == 0) {
             poolId = _nextPoolId++;
             _poolIds[poolId] = PoolKey({token0: params.token0, token1: params.token1, fee: params.fee});
-            _poolIdToPoolKey[poolKey] = poolId;
+            _poolIdToPoolKey[poolKeyHash] = poolId;
         }
 
-        (, , , , , , , uint128 liquidityBefore, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, , ) = this.positions(tokenId);
+        // read fee growth from the pool position (keyed by this contract + tick range) AFTER liquidity was added
+        bytes32 positionKey = keccak256(abi.encodePacked(address(this), params.tickLower, params.tickUpper));
+        (, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, , ) = pool.positions(positionKey);
 
         _positions[tokenId] = Position({
             nonce: 0,
@@ -142,6 +145,8 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
             tokensOwed0: 0,
             tokensOwed1: 0
         });
+
+        emit IncreaseLiquidity(tokenId, liquidity, amount0, amount1);
     }
 
     struct AddLiquidityParams {
@@ -253,7 +258,6 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
         external
         payable
         override
-        isAuthorizedForToken(params.tokenId)
         returns (
             uint128 liquidity,
             uint256 amount0,
@@ -281,7 +285,29 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
             })
         );
 
+        bytes32 positionKey = keccak256(abi.encodePacked(address(this), position.tickLower, position.tickUpper));
+        (, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, , ) = pool.positions(positionKey);
+
+        position.tokensOwed0 += uint128(
+            FullMath.mulDiv(
+                feeGrowthInside0LastX128 - position.feeGrowthInside0LastX128,
+                position.liquidity,
+                FixedPoint128.Q128
+            )
+        );
+        position.tokensOwed1 += uint128(
+            FullMath.mulDiv(
+                feeGrowthInside1LastX128 - position.feeGrowthInside1LastX128,
+                position.liquidity,
+                FixedPoint128.Q128
+            )
+        );
+
+        position.feeGrowthInside0LastX128 = feeGrowthInside0LastX128;
+        position.feeGrowthInside1LastX128 = feeGrowthInside1LastX128;
         position.liquidity += liquidity;
+
+        emit IncreaseLiquidity(params.tokenId, liquidity, amount0, amount1);
     }
 
     function decreaseLiquidity(DecreaseLiquidityParams calldata params)
@@ -295,6 +321,9 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
         require(params.liquidity > 0, "Invalid liquidity");
 
         Position storage position = _positions[params.tokenId];
+        uint128 positionLiquidity = position.liquidity;
+        require(positionLiquidity >= params.liquidity, "Insufficient liquidity");
+
         PoolKey memory poolKey = _poolIds[position.poolId];
 
         IUniswapV3Pool pool = IUniswapV3Pool(
@@ -305,9 +334,30 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
 
         require(amount0 >= params.amount0Min && amount1 >= params.amount1Min, "Price slippage check");
 
-        position.liquidity -= params.liquidity;
-        position.tokensOwed0 += uint128(amount0);
-        position.tokensOwed1 += uint128(amount1);
+        // read fee growth updated by the burn, accumulate fees accrued since last snapshot
+        bytes32 positionKey = keccak256(abi.encodePacked(address(this), position.tickLower, position.tickUpper));
+        (, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, , ) = pool.positions(positionKey);
+
+        position.tokensOwed0 +=
+            uint128(amount0) +
+            uint128(FullMath.mulDiv(
+                feeGrowthInside0LastX128 - position.feeGrowthInside0LastX128,
+                positionLiquidity,
+                FixedPoint128.Q128
+            ));
+        position.tokensOwed1 +=
+            uint128(amount1) +
+            uint128(FullMath.mulDiv(
+                feeGrowthInside1LastX128 - position.feeGrowthInside1LastX128,
+                positionLiquidity,
+                FixedPoint128.Q128
+            ));
+
+        position.feeGrowthInside0LastX128 = feeGrowthInside0LastX128;
+        position.feeGrowthInside1LastX128 = feeGrowthInside1LastX128;
+        position.liquidity = positionLiquidity - params.liquidity;
+
+        emit DecreaseLiquidity(params.tokenId, params.liquidity, amount0, amount1);
     }
 
     function collect(CollectParams calldata params)
@@ -317,6 +367,10 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
         isAuthorizedForToken(params.tokenId)
         returns (uint256 amount0, uint256 amount1)
     {
+        require(params.amount0Max > 0 || params.amount1Max > 0, "Zero collect");
+        // allow collecting to the nft position manager address with address 0
+        address recipient = params.recipient == address(0) ? address(this) : params.recipient;
+
         Position storage position = _positions[params.tokenId];
         PoolKey memory poolKey = _poolIds[position.poolId];
 
@@ -326,16 +380,44 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
 
         (uint128 tokensOwed0, uint128 tokensOwed1) = (position.tokensOwed0, position.tokensOwed1);
 
-        (amount0, amount1) = pool.collect(
-            params.recipient,
-            position.tickLower,
-            position.tickUpper,
+        // trigger a pool fee update so all accrued fees are reflected in feeGrowthInside
+        if (position.liquidity > 0) {
+            pool.burn(position.tickLower, position.tickUpper, 0);
+
+            bytes32 positionKey = keccak256(abi.encodePacked(address(this), position.tickLower, position.tickUpper));
+            (, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, , ) = pool.positions(positionKey);
+
+            tokensOwed0 += uint128(FullMath.mulDiv(
+                feeGrowthInside0LastX128 - position.feeGrowthInside0LastX128,
+                position.liquidity,
+                FixedPoint128.Q128
+            ));
+            tokensOwed1 += uint128(FullMath.mulDiv(
+                feeGrowthInside1LastX128 - position.feeGrowthInside1LastX128,
+                position.liquidity,
+                FixedPoint128.Q128
+            ));
+
+            position.feeGrowthInside0LastX128 = feeGrowthInside0LastX128;
+            position.feeGrowthInside1LastX128 = feeGrowthInside1LastX128;
+        }
+
+        (uint128 amount0Collect, uint128 amount1Collect) = (
             params.amount0Max > tokensOwed0 ? tokensOwed0 : params.amount0Max,
             params.amount1Max > tokensOwed1 ? tokensOwed1 : params.amount1Max
         );
 
-        position.tokensOwed0 -= uint128(amount0);
-        position.tokensOwed1 -= uint128(amount1);
+        (amount0, amount1) = pool.collect(
+            recipient,
+            position.tickLower,
+            position.tickUpper,
+            amount0Collect,
+            amount1Collect
+        );
+
+        (position.tokensOwed0, position.tokensOwed1) = (tokensOwed0 - amount0Collect, tokensOwed1 - amount1Collect);
+
+        emit Collect(params.tokenId, recipient, amount0Collect, amount1Collect);
     }
 
     function burn(uint256 tokenId) external payable override isAuthorizedForToken(tokenId) {
