@@ -1,0 +1,73 @@
+{
+  "network": "amoy",
+  "chainId": "80002",
+  "deployedAt": "2026-04-06T12:00:17.469Z",
+  "deployer": "0xd6543751529aDFc79Ef3474941597f8E46B7F3Da",
+  "explorerBase": "https://amoy.polygonscan.com/address/",
+  "contracts": {
+    "WETH9": "0x05677b6Ad6fB1fca3b77a1F28E27f0D5A9C63Ea4",
+    "Factory": "0x8D2c055E8554aBCB885bA7128339C2996c629316",
+    "SwapRouter": "0x258799F6b0dD66A48fF8d5BF0998ab8304Dc78a9",
+    "PositionDescriptor": "0xE4F48501a7A4a5F0eA782760915d58d55b331eEf",
+    "NonfungiblePositionManager": "0xbA9c05a1A9F645489Ca1efd59877aE742a286F51",
+    "LiquidityHelper": "0x0119D1AEF53258AbD99fbC7A8D5A82581E14CFC1"
+  },
+  "tokens": {
+    "dUSDC": {
+      "address": "0xb6fEb84A872949e08F408565001D5bCAedd71495",
+      "decimals": 6
+    },
+    "dWETH": {
+      "address": "0x57782f37c32E211E811FA2390c3Df33ab6749A1F",
+      "decimals": 18
+    },
+    "dWBTC": {
+      "address": "0xB45872121CDFC4aCEFEa2F40A114ec55bB0df003",
+      "decimals": 8
+    },
+    "dDAI": {
+      "address": "0x08d556ddB2E8Bc1888a7Ab670aaE341660ed30Df",
+      "decimals": 18
+    },
+    "dMATIC": {
+      "address": "0xcCe71E38a30c6d80b0769996d565D7402D309934",
+      "decimals": 18
+    },
+    "dLINK": {
+      "address": "0x2A4D4aC3694EF7A3bD63b4fF93ea3df25943C1bd",
+      "decimals": 18
+    }
+  },
+  "pools": {
+    "dWETH/dUSDC": {
+      "address": "0x1f1C2Be53d2791ace058EE7A09392Ae2012C817d",
+      "token0": "0x57782f37c32E211E811FA2390c3Df33ab6749A1F",
+      "token1": "0xb6fEb84A872949e08F408565001D5bCAedd71495",
+      "fee": 3000
+    },
+    "dWBTC/dUSDC": {
+      "address": "0x198D46BfAAc136C270b52aa7962168B86BFDcf37",
+      "token0": "0xB45872121CDFC4aCEFEa2F40A114ec55bB0df003",
+      "token1": "0xb6fEb84A872949e08F408565001D5bCAedd71495",
+      "fee": 3000
+    },
+    "dDAI/dUSDC": {
+      "address": "0xa0bD189FA321Aa801C5e6fda53f9d76aa0A907B7",
+      "token0": "0x08d556ddB2E8Bc1888a7Ab670aaE341660ed30Df",
+      "token1": "0xb6fEb84A872949e08F408565001D5bCAedd71495",
+      "fee": 500
+    },
+    "dWETH/dMATIC": {
+      "address": "0xBBc9c0f1e91CbB2d9a9C31327bA971CD5974320E",
+      "token0": "0x57782f37c32E211E811FA2390c3Df33ab6749A1F",
+      "token1": "0xcCe71E38a30c6d80b0769996d565D7402D309934",
+      "fee": 3000
+    },
+    "dLINK/dUSDC": {
+      "address": "0x27fc4b987Fb07365bF098a47544AD2D69A7D722c",
+      "token0": "0x2A4D4aC3694EF7A3bD63b4fF93ea3df25943C1bd",
+      "token1": "0xb6fEb84A872949e08F408565001D5bCAedd71495",
+      "fee": 10000
+    }
+  }
+}

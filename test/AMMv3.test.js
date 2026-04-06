@@ -75,6 +75,7 @@ describe("AMM v3 – Core Fixes", function () {
         const FactoryF = await factory_("UniswapV3Factory", owner);
         const RouterF = await factory_("SwapRouter", owner);
         const NFTF = await factory_("NonfungiblePositionManager", owner);
+        const DescriptorF = await factory_("NonfungibleTokenPositionDescriptor", owner);
         const LiqF = await factory_("LiquidityHelper", owner);
         const TokenF = await factory_("TestERC20", owner);
 
@@ -84,8 +85,11 @@ describe("AMM v3 – Core Fixes", function () {
         const weth9Addr = await weth9.getAddress();
         const factoryAddr = await factory.getAddress();
 
+        const descriptor = await DescriptorF.deploy();
+        const descriptorAddr = await descriptor.getAddress();
+
         swapRouter = await RouterF.deploy(factoryAddr, weth9Addr);
-        nftManager = await NFTF.deploy(factoryAddr, weth9Addr);
+        nftManager = await NFTF.deploy(factoryAddr, weth9Addr, descriptorAddr);
         liquidityHelper = await LiqF.deploy();
 
         // ── deploy two tokens, sort them

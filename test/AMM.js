@@ -55,8 +55,12 @@ describe("Uniswap V3 AMM - Complete Test Suite", function () {
         swapRouter = await SwapRouter.deploy(await factory.getAddress(), await weth9.getAddress());
         await swapRouter.waitForDeployment();
 
+        const Descriptor = await getContractFactory("NonfungibleTokenPositionDescriptor", owner);
+        const descriptor = await Descriptor.deploy();
+        await descriptor.waitForDeployment();
+
         const NFTManager = await getContractFactory("NonfungiblePositionManager", owner);
-        nftManager = await NFTManager.deploy(await factory.getAddress(), await weth9.getAddress());
+        nftManager = await NFTManager.deploy(await factory.getAddress(), await weth9.getAddress(), await descriptor.getAddress());
         await nftManager.waitForDeployment();
 
         const Token = await getContractFactory("TestERC20", owner);

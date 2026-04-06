@@ -5,6 +5,7 @@ import "../interfaces/INonfungiblePositionManager.sol";
 import "../interfaces/IUniswapV3Pool.sol";
 import "../interfaces/IUniswapV3Factory.sol";
 import "../interfaces/IUniswapV3MintCallback.sol";
+import "../interfaces/INonfungibleTokenPositionDescriptor.sol";
 import "./ERC721.sol";
 import "./PeripheryPayments.sol";
 import "../libraries/TickMath.sol";
@@ -17,6 +18,7 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
     using SafeCast for int256;
 
     address public immutable factory;
+    address public immutable tokenDescriptor;
     uint256 private _nextId = 1;
 
     struct Position {
@@ -48,8 +50,18 @@ contract NonfungiblePositionManager is INonfungiblePositionManager, ERC721, Peri
         _;
     }
 
-    constructor(address _factory, address _WETH9) ERC721("Uniswap V3 Positions NFT", "UNI-V3-POS") PeripheryPayments(_WETH9) {
+    constructor(
+        address _factory,
+        address _WETH9,
+        address _tokenDescriptor
+    ) ERC721("Uniswap V3 Positions NFT", "UNI-V3-POS") PeripheryPayments(_WETH9) {
         factory = _factory;
+        tokenDescriptor = _tokenDescriptor;
+    }
+
+    function tokenURI(uint256 tokenId) public view returns (string memory) {
+        require(_exists(tokenId), "ERC721: invalid token ID");
+        return INonfungibleTokenPositionDescriptor(tokenDescriptor).tokenURI(this, tokenId);
     }
 
     function positions(uint256 tokenId)
